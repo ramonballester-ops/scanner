@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Scan">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Scan — camera to PDF</title>
+<style>
+  :root {
+    --bg: #0F1115; --panel: #181B22; --panel2: #20242D; --line: #2B3140;
+    --text: #E8EAF0; --muted: #8A91A3; --accent: #3DA9FC; --accent2: #2B7BC4;
+    --danger: #E5484D; --ok: #46C27A;
+    --safe-b: env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Helvetica, Arial, sans-serif; }
+  body { padding-bottom: calc(240px + var(--safe-b)); }
+  header { display: flex; align-items: baseline; justify-content: space-between;
+    padding: calc(14px + env(safe-area-inset-top, 0px)) 18px 10px; }
+  header h1 { margin: 0; font-size: 22px; letter-spacing: .3px; }
+  header .count { color: var(--muted); font-size: 14px; }
+  header .count b { color: var(--text); }
+
+  /* ---- page grid ---- */
+  #pages { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 4px 14px 14px; }
+  .pg { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+    position: relative; }
+  .pg .thumb { width: 100%; aspect-ratio: 3 / 4; background: #000; display: flex; align-items: center;
+    justify-content: center; overflow: hidden; }
+  .pg .thumb img { max-width: 100%; max-height: 100%; transition: transform .15s; }
+  .pg .thumb img.r90, .pg .thumb img.r270 { max-width: 133%; max-height: 75%; }
+  .pg .n { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,.65); color: #fff;
+    font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; }
+  .pg .tools { display: flex; justify-content: space-between; padding: 6px; gap: 4px; }
+  .pg .tools button { flex: 1; background: var(--panel2); border: 0; color: var(--text); border-radius: 8px;
+    height: 36px; font-size: 17px; }
+  .pg .tools button.del { color: var(--danger); }
+  .pg .tools button:disabled { opacity: .3; }
+
+  #empty { text-align: center; color: var(--muted); padding: 60px 30px 20px; }
+  #empty .big { font-size: 56px; margin-bottom: 10px; }
+  #empty p { margin: 6px 0; }
+
+  /* ---- bottom dock ---- */
+  #dock { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel);
+    border-top: 1px solid var(--line); padding: 12px 14px calc(12px + var(--safe-b)); }
+  .row { display: flex; gap: 10px; margin-bottom: 10px; }
+  .row:last-child { margin-bottom: 0; }
+  .btn { flex: 1; height: 54px; border-radius: 14px; border: 0; font-size: 17px; font-weight: 600;
+    color: var(--text); background: var(--panel2); display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .btn.primary { background: var(--accent); color: #06111c; }
+  .btn.primary:disabled { background: var(--line); color: var(--muted); }
+  .btn.ghost { background: transparent; border: 1px solid var(--line); }
+  .btn.small { height: 40px; font-size: 14px; font-weight: 500; }
+  input[type=file] { display: none; }
+
+  .opts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .seg { display: flex; background: var(--panel2); border-radius: 10px; padding: 3px; flex: 1; }
+  .seg button { flex: 1; border: 0; background: transparent; color: var(--muted); height: 32px;
+    border-radius: 8px; font-size: 13px; font-weight: 600; }
+  .seg button.on { background: var(--bg); color: var(--text); }
+  #name { width: 100%; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+    color: var(--text); padding: 0 12px; font-size: 15px; }
+
+  /* ---- result sheet ---- */
+  #sheet { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: flex-end; z-index: 10; }
+  #sheet.open { display: flex; }
+  #sheet .card { background: var(--panel); width: 100%; border-radius: 18px 18px 0 0;
+    padding: 18px 18px calc(18px + var(--safe-b)); }
+  #sheet h2 { margin: 0 0 4px; font-size: 18px; }
+  #sheet .meta { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+  #sheet .meta b { color: var(--ok); }
+  #busy { position: fixed; inset: 0; background: rgba(15,17,21,.85); display: none; align-items: center;
+    justify-content: center; flex-direction: column; gap: 12px; z-index: 20; color: var(--muted); }
+  #busy.open { display: flex; }
+  .spin { width: 36px; height: 36px; border: 3px solid var(--line); border-top-color: var(--accent);
+    border-radius: 50%; animation: s 1s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .note { color: var(--muted); font-size: 12px; text-align: center; margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Scan</h1>
+  <div class="count"><b id="n">0</b> pages</div>
+</header>
+
+<div id="empty">
+  <div class="big">📄</div>
+  <p><b>Photograph each page, then make one PDF.</b></p>
+  <p>Nothing is uploaded. Photos stay on this phone and the PDF is built right here.</p>
+</div>
+
+<div id="pages"></div>
+
+<div id="dock">
+  <div class="row">
+    <button class="btn" id="btnCam">📷 Take photo</button>
+    <button class="btn" id="btnLib">🖼 From library</button>
+  </div>
+  <div class="row opts">
+    <div class="seg" id="segFilter" title="Image look">
+      <button data-v="color">Color</button>
+      <button data-v="gray">Gray</button>
+      <button data-v="doc" class="on">Document</button>
+    </div>
+    <div class="seg" id="segPage" title="Page size">
+      <button data-v="letter" class="on">Letter</button>
+      <button data-v="photo">Fit photo</button>
+    </div>
+  </div>
+  <div class="row opts">
+    <div class="seg" id="segQ" title="Resolution">
+      <button data-v="1400">Small</button>
+      <button data-v="2200" class="on">Medium</button>
+      <button data-v="3200">Large</button>
+    </div>
+    <input id="name" type="text" placeholder="File name" autocomplete="off" spellcheck="false" style="flex:1.3">
+  </div>
+  <div class="row">
+    <button class="btn ghost small" id="btnClear" style="flex:.6">Clear all</button>
+    <button class="btn primary" id="btnMake" disabled>Make PDF</button>
+  </div>
+</div>
+
+<input type="file" id="fileCam" accept="image/*" capture="environment">
+<input type="file" id="fileLib" accept="image/*" multiple>
+
+<div id="sheet">
+  <div class="card">
+    <h2 id="resName">Scan.pdf</h2>
+    <div class="meta" id="resMeta"></div>
+    <div class="row"><button class="btn primary" id="btnShare">Share / Save…</button></div>
+    <div class="row">
+      <button class="btn" id="btnOpen">Open</button>
+      <button class="btn" id="btnDownload">Download</button>
+    </div>
+    <div class="row">
+      <button class="btn ghost small" id="btnDone">Done — keep pages</button>
+      <button class="btn ghost small" id="btnDoneClear">Done — clear pages</button>
+    </div>
+    <div class="note">Share → “Save to Files”, Mail, Messages, iScanner, Drive…</div>
+  </div>
+</div>
+
+<div id="busy"><div class="spin"></div><div id="busyText">Building PDF…</div></div>
+
+<script>
+/* =====================================================================
+   SCAN — camera → PDF, entirely on the phone. No network, no upload.
+   Pages are kept in IndexedDB so a reload (iOS loves to reload a tab
+   after the camera) does not lose them.
+   ===================================================================== */
+'use strict';
+
+const $ = (s) => document.querySelector(s);
+const state = { pages: [], filter: 'doc', pageSize: 'letter', maxPx: 2200, lastPdf: null };
+
+/* ---------- storage (IndexedDB) ---------- */
+const DB = {
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('scan', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('pages', { keyPath: 'id' });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  },
+  async all() {
+    const db = await DB.open();
+    return new Promise((res, rej) => {
+      const r = db.transaction('pages').objectStore('pages').getAll();
+      r.onsuccess = () => res(r.result.sort((a, b) => a.order - b.order)); r.onerror = () => rej(r.error);
+    });
+  },
+  async put(rec) {
+    const db = await DB.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('pages', 'readwrite'); t.objectStore('pages').put(rec);
+      t.oncomplete = res; t.onerror = () => rej(t.error);
+    });
+  },
+  async del(id) {
+    const db = await DB.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('pages', 'readwrite'); t.objectStore('pages').delete(id);
+      t.oncomplete = res; t.onerror = () => rej(t.error);
+    });
+  },
+  async clear() {
+    const db = await DB.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('pages', 'readwrite'); t.objectStore('pages').clear();
+      t.oncomplete = res; t.onerror = () => rej(t.error);
+    });
+  },
+};
+
+/* ---------- image helpers ---------- */
+function loadImage(blob) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); res(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Could not read that image')); };
+    img.src = url;
+  });
+}
+
+// Draw `img` onto a fresh canvas, longest edge ≤ maxPx, rotated by rot (0/90/180/270).
+function renderToCanvas(img, maxPx, rot) {
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  const scale = Math.min(1, maxPx / Math.max(iw, ih));
+  const w = Math.round(iw * scale), h = Math.round(ih * scale);
+  const swap = rot === 90 || rot === 270;
+  const c = document.createElement('canvas');
+  c.width = swap ? h : w; c.height = swap ? w : h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate(rot * Math.PI / 180);
+  ctx.drawImage(img, -w / 2, -h / 2, w, h);
+  return c;
+}
+
+// Filters. 'gray' = luma. 'doc' = luma divided by a LOCAL background estimate (so
+// shadows / uneven lighting go white like a real scanner), then a contrast curve.
+function applyFilter(c, mode) {
+  if (mode === 'color') return c;
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  const id = ctx.getImageData(0, 0, W, H);
+  const d = id.data;
+  const Y = new Uint8ClampedArray(W * H);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) Y[j] = (d[i] * 77 + d[i + 1] * 151 + d[i + 2] * 28) >> 8;
+
+  if (mode === 'gray') {
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) d[i] = d[i + 1] = d[i + 2] = Y[j];
+    ctx.putImageData(id, 0, 0); return c;
+  }
+
+  // --- background estimate: per 32px block take a high percentile (the paper), smooth it ---
+  const B = 32, bw = Math.ceil(W / B), bh = Math.ceil(H / B);
+  const bg = new Float32Array(bw * bh);
+  const hist = new Uint32Array(256);
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    hist.fill(0); let cnt = 0;
+    const y1 = Math.min(H, (by + 1) * B), x1 = Math.min(W, (bx + 1) * B);
+    for (let y = by * B; y < y1; y++) for (let x = bx * B; x < x1; x++) { hist[Y[y * W + x]]++; cnt++; }
+    let acc = 0, v = 255;
+    for (v = 0; v < 256; v++) { acc += hist[v]; if (acc >= cnt * 0.85) break; }
+    bg[by * bw + bx] = v;
+  }
+  // blocks that are mostly ink (a photo, a dark header) would mis-estimate: pull them up toward neighbours
+  const bg2 = new Float32Array(bg);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+      let m = 0, n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const yy = by + dy, xx = bx + dx;
+        if (yy >= 0 && yy < bh && xx >= 0 && xx < bw) { m = Math.max(m, bg[yy * bw + xx]); n++; }
+      }
+      bg2[by * bw + bx] = Math.max(bg[by * bw + bx], m * 0.9);
+    }
+    bg.set(bg2);
+  }
+  // 3x3 blur so block edges don't show
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    let s = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = by + dy, xx = bx + dx;
+      if (yy >= 0 && yy < bh && xx >= 0 && xx < bw) { s += bg[yy * bw + xx]; n++; }
+    }
+    bg2[by * bw + bx] = s / n;
+  }
+
+  // --- normalise: ratio to local paper, then curve (ink ≈ 0.2–0.5 of paper, paper ≈ 0.95–1) ---
+  const lut = new Uint8ClampedArray(1024);               // index = ratio * 800, clamp at 1.28
+  for (let i = 0; i < 1024; i++) {
+    const r = i / 800;
+    let t = (r - 0.38) / (0.97 - 0.38);
+    t = Math.min(1, Math.max(0, t));
+    lut[i] = Math.round(255 * Math.pow(t, 1.4));
+  }
+  for (let y = 0; y < H; y++) {
+    const fy = Math.min(bh - 1, Math.max(0, (y + 0.5) / B - 0.5)), by0 = Math.floor(fy), by1 = Math.min(bh - 1, by0 + 1), ty = fy - by0;
+    for (let x = 0; x < W; x++) {
+      const fx = Math.min(bw - 1, Math.max(0, (x + 0.5) / B - 0.5)), bx0 = Math.floor(fx), bx1 = Math.min(bw - 1, bx0 + 1), tx = fx - bx0;
+      const b = (bg2[by0 * bw + bx0] * (1 - tx) + bg2[by0 * bw + bx1] * tx) * (1 - ty) +
+                (bg2[by1 * bw + bx0] * (1 - tx) + bg2[by1 * bw + bx1] * tx) * ty;
+      const j = y * W + x;
+      const v = lut[Math.min(1023, (Y[j] / Math.max(8, b) * 800) | 0)];
+      const i = j * 4; d[i] = d[i + 1] = d[i + 2] = v;
+    }
+  }
+  ctx.putImageData(id, 0, 0);
+  return c;
+}
+
+function canvasToJpeg(c, q) {
+  return new Promise((res) => c.toBlob((b) => res(b), 'image/jpeg', q));
+}
+
+/* ---------- minimal PDF writer (JPEG pages, DCTDecode) ---------- */
+function buildPdf(images, pageSize) {
+  // images: [{bytes: Uint8Array, w, h}]
+  const enc = new TextEncoder();
+  const parts = [];
+  const offsets = [];
+  let pos = 0;
+  const push = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); pos += b.length; };
+  const obj = (num, body) => { offsets[num] = pos; push(`${num} 0 obj\n`); push(body); push('\nendobj\n'); };
+
+  // header + the conventional 4 high-bit bytes that mark the file as binary
+  push(new Uint8Array([0x25,0x50,0x44,0x46,0x2d,0x31,0x2e,0x34,0x0a,0x25,0xe2,0xe3,0xcf,0xd3,0x0a]));
+
+  const n = images.length;
+  const kids = [];
+  // object numbering: 1 catalog, 2 pages tree, then 3 objects per page
+  for (let i = 0; i < n; i++) kids.push(`${3 + i * 3} 0 R`);
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${n} >>`);
+
+  images.forEach((im, i) => {
+    const pageNum = 3 + i * 3, contentNum = pageNum + 1, imgNum = pageNum + 2;
+    let pw, ph, dw, dh, dx, dy;
+    const portrait = im.h >= im.w;
+    if (pageSize === 'letter') {
+      pw = portrait ? 612 : 792; ph = portrait ? 792 : 612;
+      const m = 18;                                   // ¼" margin
+      const s = Math.min((pw - 2 * m) / im.w, (ph - 2 * m) / im.h);
+      dw = im.w * s; dh = im.h * s; dx = (pw - dw) / 2; dy = (ph - dh) / 2;
+    } else {
+      const s = 792 / Math.max(im.w, im.h);
+      pw = im.w * s; ph = im.h * s; dw = pw; dh = ph; dx = 0; dy = 0;
+    }
+    const f = (v) => (Math.round(v * 100) / 100).toString();
+    const content = `q ${f(dw)} 0 0 ${f(dh)} ${f(dx)} ${f(dy)} cm /Im${i} Do Q`;
+    obj(pageNum, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(pw)} ${f(ph)}] ` +
+      `/Resources << /XObject << /Im${i} ${imgNum} 0 R >> >> /Contents ${contentNum} 0 R >>`);
+    obj(contentNum, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+    offsets[imgNum] = pos;
+    push(`${imgNum} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} ` +
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>\nstream\n`);
+    push(im.bytes);
+    push('\nendstream\nendobj\n');
+  });
+
+  const total = 3 + n * 3;
+  const xref = pos;
+  let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
+  for (let i = 1; i < total; i++) x += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  push(x);
+  push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
+/* ---------- UI ---------- */
+function defaultName() {
+  const d = new Date(), p = (v) => String(v).padStart(2, '0');
+  return `Scan ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+function render() {
+  const grid = $('#pages');
+  grid.innerHTML = '';
+  state.pages.forEach((p, i) => {
+    const el = document.createElement('div');
+    el.className = 'pg';
+    el.innerHTML = `
+      <div class="thumb"><img src="${p.thumb}" class="r${p.rot}" style="transform:rotate(${p.rot}deg)" alt="page ${i + 1}"></div>
+      <div class="n">${i + 1}</div>
+      <div class="tools">
+        <button data-a="left" ${i === 0 ? 'disabled' : ''} aria-label="move earlier">◀</button>
+        <button data-a="rot" aria-label="rotate">↻</button>
+        <button data-a="right" ${i === state.pages.length - 1 ? 'disabled' : ''} aria-label="move later">▶</button>
+        <button data-a="del" class="del" aria-label="delete">✕</button>
+      </div>`;
+    el.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => action(b.dataset.a, i)));
+    grid.appendChild(el);
+  });
+  $('#n').textContent = state.pages.length;
+  $('#empty').style.display = state.pages.length ? 'none' : '';
+  $('#btnMake').disabled = state.pages.length === 0;
+}
+
+async function action(a, i) {
+  const p = state.pages[i];
+  if (a === 'del') { state.pages.splice(i, 1); await DB.del(p.id); }
+  if (a === 'rot') { p.rot = (p.rot + 90) % 360; await DB.put(toRec(p)); }
+  if (a === 'left' && i > 0) { [state.pages[i - 1], state.pages[i]] = [state.pages[i], state.pages[i - 1]]; }
+  if (a === 'right' && i < state.pages.length - 1) { [state.pages[i + 1], state.pages[i]] = [state.pages[i], state.pages[i + 1]]; }
+  if (a === 'left' || a === 'right') await saveOrder();
+  render();
+}
+const toRec = (p) => ({ id: p.id, blob: p.blob, rot: p.rot, order: p.order, thumb: p.thumb });
+async function saveOrder() {
+  for (let i = 0; i < state.pages.length; i++) {
+    if (state.pages[i].order !== i) { state.pages[i].order = i; await DB.put(toRec(state.pages[i])); }
+  }
+}
+
+async function addFiles(files) {
+  if (!files || !files.length) return;
+  busy(true, `Adding ${files.length} photo${files.length > 1 ? 's' : ''}…`);
+  try {
+    for (const f of files) {
+      const img = await loadImage(f);
+      const tc = renderToCanvas(img, 480, 0);
+      const thumb = tc.toDataURL('image/jpeg', 0.7);
+      const p = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), blob: f, rot: 0,
+        order: state.pages.length, thumb };
+      state.pages.push(p);
+      await DB.put(toRec(p));
+    }
+  } catch (e) { alert(e.message || e); }
+  busy(false);
+  render();
+  window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+}
+
+function busy(on, text) { $('#busy').classList.toggle('open', !!on); if (text) $('#busyText').textContent = text; }
+
+async function makePdf() {
+  const images = [];
+  busy(true, 'Building PDF…');
+  try {
+    for (let i = 0; i < state.pages.length; i++) {
+      busy(true, `Processing page ${i + 1} of ${state.pages.length}…`);
+      await new Promise((r) => setTimeout(r, 0));          // let the spinner paint
+      const p = state.pages[i];
+      const img = await loadImage(p.blob);
+      const c = applyFilter(renderToCanvas(img, state.maxPx, p.rot), state.filter);
+      const jpg = await canvasToJpeg(c, state.filter === 'color' ? 0.82 : 0.78);
+      images.push({ bytes: new Uint8Array(await jpg.arrayBuffer()), w: c.width, h: c.height });
+      c.width = c.height = 0;                               // free memory
+    }
+    const blob = buildPdf(images, state.pageSize);
+    let name = ($('#name').value || defaultName()).trim().replace(/[\/\\:*?"<>|]+/g, '-');
+    if (!/\.pdf$/i.test(name)) name += '.pdf';
+    state.lastPdf = { blob, name, file: new File([blob], name, { type: 'application/pdf' }) };
+    $('#resName').textContent = name;
+    $('#resMeta').innerHTML = `<b>Ready.</b> ${images.length} page${images.length > 1 ? 's' : ''} · ${(blob.size / 1048576).toFixed(2)} MB`;
+    const canShare = !!(navigator.canShare && navigator.canShare({ files: [state.lastPdf.file] }));
+    $('#btnShare').style.display = canShare ? '' : 'none';
+    $('#sheet').classList.add('open');
+  } catch (e) { alert('Could not build the PDF: ' + (e.message || e)); }
+  busy(false);
+}
+
+async function share() {
+  if (!state.lastPdf) return;
+  try { await navigator.share({ files: [state.lastPdf.file], title: state.lastPdf.name }); }
+  catch (e) { if (e && e.name !== 'AbortError') download(); }
+}
+function download() {
+  if (!state.lastPdf) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(state.lastPdf.blob); a.download = state.lastPdf.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+function openPdf() { if (state.lastPdf) window.open(URL.createObjectURL(state.lastPdf.blob), '_blank'); }
+
+async function clearAll(ask) {
+  if (ask && state.pages.length && !confirm(`Remove all ${state.pages.length} pages?`)) return;
+  state.pages = []; await DB.clear(); render();
+}
+
+function seg(id, key, cast) {
+  const el = $(id);
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    el.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    state[key] = cast ? cast(b.dataset.v) : b.dataset.v;
+    localStorage.setItem('scan.' + key, b.dataset.v);
+  });
+  const saved = localStorage.getItem('scan.' + key);
+  if (saved) { const b = el.querySelector(`[data-v="${saved}"]`); if (b) b.click(); }
+}
+
+/* ---------- wire up ---------- */
+$('#btnCam').addEventListener('click', () => $('#fileCam').click());
+$('#btnLib').addEventListener('click', () => $('#fileLib').click());
+$('#fileCam').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+$('#fileLib').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+$('#btnMake').addEventListener('click', makePdf);
+$('#btnClear').addEventListener('click', () => clearAll(true));
+$('#btnShare').addEventListener('click', share);
+$('#btnDownload').addEventListener('click', download);
+$('#btnOpen').addEventListener('click', openPdf);
+$('#btnDone').addEventListener('click', () => $('#sheet').classList.remove('open'));
+$('#btnDoneClear').addEventListener('click', async () => { $('#sheet').classList.remove('open'); await clearAll(false); $('#name').value = ''; });
+$('#name').placeholder = defaultName() + '.pdf';
+seg('#segFilter', 'filter');
+seg('#segPage', 'pageSize');
+seg('#segQ', 'maxPx', Number);
+
+(async () => {
+  try {
+    const recs = await DB.all();
+    state.pages = recs.map((r) => ({ ...r }));
+  } catch (e) { console.warn('storage unavailable', e); }
+  render();
+})();
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
